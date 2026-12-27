@@ -3,7 +3,10 @@
  *
  * Supabase Free tier pauses a project after 7 consecutive days of inactivity.
  * This endpoint pings the REST API so the "days inactive" counter never gets
- * there. Scheduled daily from the `crons` block in vercel.json.
+ * there. Scheduled four times a day from the `crons` block in vercel.json:
+ * Supabase says "a few requests a day" is usually enough, and a single daily
+ * ping still triggered pause warnings. Hobby caps each cron at one run per
+ * day, hence four entries instead of one hourly expression.
  *
  * Replaces the GitHub Actions schedule, which GitHub auto-disables after
  * 60 days without repo activity (public repos). Vercel Cron has no such rule.
