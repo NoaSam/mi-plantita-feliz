@@ -34,6 +34,7 @@ Estas propiedades se añaden a **todos los eventos** vía `posthog.register()` e
 | `password_changed` | `source` | `src/components/auth/ChangePasswordSheet.tsx` | Usuario cambió la contraseña desde Ajustes con la actual verificada. `source: 'settings'`. |
 | `plant_identified` | `plant_name`, `logged_in`, `winning_model`, `models`, `consensus_reached`, `has_location` | `src/hooks/use-plant-identifier.ts` | Planta identificada con éxito |
 | `plant_identification_failed` | `error` | `src/hooks/use-plant-identifier.ts` | Error al identificar planta |
+| `identification_providers_failed` | `claude_error`, `gemini_error`, `gpt4o_error`, `elapsed_ms` | `supabase/functions/identify-plant/index.ts` | Han fallado los tres modelos de IA y el usuario ve un error. Dice qué falló en cada uno (ej. `API_ERROR:gemini:402`). |
 | `result_section_click` | `section`, `section_label`, `plant_name` | `src/components/PlantResultView.tsx` | Usuario abre una sección del acordeón de resultados |
 | `location_consent_shown` | — | `src/components/LocationConsentModal.tsx` | Se muestra la modal de consentimiento de ubicación |
 | `location_consent_accepted` | — | `src/components/LocationConsentModal.tsx` | Usuario acepta guardar ubicación |
@@ -45,7 +46,7 @@ Estas propiedades se añaden a **todos los eventos** vía `posthog.register()` e
 - `plant_name`: nombre devuelto por la IA
 - `logged_in`: `true` si el usuario tiene sesión activa
 - `winning_model`: modelo de IA que generó el resultado (`claude`, `gemini`, `gpt4o`)
-- `models`: array con info de todos los modelos consultados
+- `models`: array con info de los modelos que habían respondido al decidir (la app no espera al más lento si dos ya coinciden)
 - `consensus_reached`: `true` si hubo consenso entre modelos
 - `has_location`: `true` si la búsqueda incluye coordenadas de ubicación
 

@@ -6,6 +6,10 @@ import {
   applyPlantnetOverride,
   type PlantnetOverrideInput,
 } from "./consensus.ts";
+import { waitForDecision } from "./early-decision.ts";
+
+// Supabase Edge Runtime global: keeps the worker alive for post-response work.
+declare const EdgeRuntime: { waitUntil(promise: Promise<unknown>): void };
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -90,14 +94,13 @@ interface ModelResult {
 // ─── Model callers ─────────────────────────────────────────────────────────────
 
 // Per-LLM timeout budget. Kept below the client's own INVOKE_TIMEOUT_MS (30s)
-// so a stuck provider surfaces as an aborted fetch in Promise.allSettled
-// rather than as a client-side timeout with the edge function still running.
+// so a stuck provider surfaces as an aborted fetch rather than as a client-side timeout with the edge function still running.
 // The remaining time budget after 15s is used by storage upload + DB inserts
 // + the return trip to the client.
 const LLM_TIMEOUT_MS = 15_000;
 
 // PlantNet timeout — deliberately shorter than LLM_TIMEOUT_MS so PlantNet
-// never gates the SSE first-winner. D-13 benchmark 2026-08-18 measured
+// never gates the response (see early-decision.ts). D-13 benchmark 2026-08-18 measured
 // PlantNet p95 = 695ms, so 10s is ~14× headroom.
 const PLANTNET_TIMEOUT_MS = 10_000;
 
@@ -122,8 +125,11 @@ async function callClaude(base64Data: string, mediaType: string): Promise<string
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        model: "claude-sonnet-4-6",
-        max_tokens: 2048,
+        model: "claude-haiku-5-5",
+        // Thinking off: it would add latency and eat into max_tokens. The limit
+        // is higher than the other LLMs' because this tokenizer counts ~30% more.
+        thinking: { type: "disabled" },
+        max_tokens: 3072,
         system: SYSTEM_PROMPT,
         messages: [
           {
@@ -155,7 +161,7 @@ async function callClaude(base64Data: string, mediaType: string): Promise<string
   }
 
   const data = await response.json();
-  return data.content?.[0]?.text || "";
+  return data.content?.find((b: { type: string }) => b.type === "text")?.text || "";
 }
 
 async function callGemini(base64Data: string, mediaType: string): Promise<string> {
@@ -453,6 +459,34 @@ function pickWinner(results: ModelResult[]): ModelResult | null {
   return successful.sort((a, b) => a.responseMs - b.responseMs)[0];
 }
 
+// ─── Server-side analytics ─────────────────────────────────────────────────────
+
+// Fire-and-forget: analytics failures MUST NOT affect the user response.
+function capturePosthog(
+  event: string,
+  distinctId: string | null | undefined,
+  properties: Record<string, unknown>,
+): void {
+  const apiKey = Deno.env.get("POSTHOG_PROJECT_API_KEY");
+  if (!apiKey) {
+    console.warn(`[identify] POSTHOG_PROJECT_API_KEY not set — ${event} skipped`);
+    return;
+  }
+  EdgeRuntime.waitUntil(
+    fetch("https://eu.i.posthog.com/capture/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        api_key: apiKey,
+        event,
+        distinct_id: distinctId ?? "edge-fn-anon",
+        properties: { ...properties, $lib: "edge-function" },
+      }),
+      signal: AbortSignal.timeout(2_000),
+    }).catch((e) => console.error("posthog capture error:", e)),
+  );
+}
+
 // ─── Handler ───────────────────────────────────────────────────────────────────
 
 Deno.serve(async (req) => {
@@ -474,59 +508,48 @@ Deno.serve(async (req) => {
       Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!
     );
 
-    // STEP 1: Call all providers in parallel (LLMs guarded by LLM_TIMEOUT_MS,
-    // PlantNet by PLANTNET_TIMEOUT_MS). PlantNet is the 4th caller — its shape
-    // differs from LLMs and it does NOT participate in pickWinner (D-01).
+    // STEP 1: Call all providers in parallel and respond as soon as the answer is
+    // decided (see early-decision.ts) instead of waiting for the slowest one.
+    // PlantNet does NOT participate in pickWinner (D-01). None of these promises
+    // reject: failures come back as results with success=false.
     const step1Start = Date.now();
-    const settled = await Promise.allSettled([
+    const llmCalls = [
       callModelTimed("claude", () => callClaude(base64Data, mediaType)),
       callModelTimed("gemini", () => callGemini(base64Data, mediaType)),
       callModelTimed("gpt4o",  () => callOpenAI(base64Data, mediaType)),
-      callPlantnetTimed(base64Data, mediaType),
-    ]);
+    ];
+    const plantnetCall = callPlantnetTimed(base64Data, mediaType);
+    const { llmResults, plantnetResult } = await waitForDecision(llmCalls, plantnetCall);
     const step1Ms = Date.now() - step1Start;
-
-    // SPLIT: the 3 first are LLMs (ModelResult), the 4th is PlantNet
-    // (PlantnetEvaluationResult). pickWinner + computeConsensus receive
-    // ONLY llmResults so the LLM consensus mechanic stays intact (D-01).
-    const llmSettled = settled.slice(0, 3) as PromiseSettledResult<ModelResult>[];
-    const plantnetSettled = settled[3] as PromiseSettledResult<PlantnetEvaluationResult>;
-
-    const llmResults = llmSettled
-      .filter((s): s is PromiseFulfilledResult<ModelResult> => s.status === "fulfilled")
-      .map((s) => s.value);
-
-    const plantnetResult: PlantnetEvaluationResult | null =
-      plantnetSettled.status === "fulfilled" ? plantnetSettled.value : null;
 
     // Per-invocation timing log — makes future slow-day incidents diagnosable
     // from Supabase Functions logs alone (no external tracing needed).
-    const perModelSummary = (() => {
-      const parts: string[] = [];
-      const llmNames = ["claude", "gemini", "gpt4o"] as const;
-      llmSettled.forEach((s, i) => {
-        if (s.status === "fulfilled") {
-          const r = s.value;
-          parts.push(`${llmNames[i]}=${r.success ? "ok" : (r.errorMessage ?? "fail")}(${r.responseMs}ms)`);
-        } else {
-          parts.push(`${llmNames[i]}=REJECTED`);
-        }
-      });
-      if (plantnetSettled.status === "fulfilled") {
-        const p = plantnetSettled.value;
-        const scoreStr = p.score !== null ? ` score=${p.score.toFixed(2)}` : "";
-        parts.push(`plantnet=${p.success ? "ok" : (p.errorMessage ?? "fail")}(${p.responseMs}ms)${scoreStr}`);
-      } else {
-        parts.push(`plantnet=REJECTED`);
-      }
-      return parts.join(" ");
-    })();
+    const perModelSummary = [
+      ...(["claude", "gemini", "gpt4o"] as const).map((name) => {
+        const r = llmResults.find((x) => x.model === name);
+        if (!r) return `${name}=PENDING`;
+        return `${name}=${r.success ? "ok" : (r.errorMessage ?? "fail")}(${r.responseMs}ms)`;
+      }),
+      plantnetResult
+        ? `plantnet=${plantnetResult.success ? "ok" : (plantnetResult.errorMessage ?? "fail")}(${plantnetResult.responseMs}ms)` +
+          (plantnetResult.score !== null ? ` score=${plantnetResult.score.toFixed(2)}` : "")
+        : "plantnet=PENDING",
+    ].join(" ");
     console.log(`[identify] STEP 1 done in ${step1Ms}ms — ${perModelSummary}`);
 
     // STEP 2: Pick winner via LLM consensus (D-01: PlantNet does NOT participate)
     const winner = pickWinner(llmResults);
 
     if (!winner) {
+      // Total failure: nothing is written to the DB, so record WHY per provider.
+      // The client's own plant_identification_failed event only has the message.
+      capturePosthog("identification_providers_failed", user_id ?? anonymous_id, {
+        ...Object.fromEntries(
+          llmResults.map((r) => [`${r.model}_error`, r.errorMessage ?? "UNPARSEABLE_RESPONSE"]),
+        ),
+        elapsed_ms: step1Ms,
+      });
+
       const isRateLimit = llmResults.some((r) => r.errorMessage?.startsWith("RATE_LIMIT:"));
       return new Response(
         JSON.stringify({
@@ -622,91 +645,75 @@ Deno.serve(async (req) => {
       console.error("plant_searches insert error:", searchError);
     }
 
-    // STEP 5: Analytics — insert model_evaluations (fire-and-forget).
-    // 4 rows per identification: 3 LLMs + 1 PlantNet (D-03). PlantNet row
-    // carries the full raw_response JSON; LLM rows leave raw_response null.
-    const consensusGroups = computeConsensus(llmResults);
-    if (searchRow && (llmResults.length > 0 || plantnetResult)) {
-      const llmRows = llmResults.map((r) => {
-        const consensus = r.success ? (consensusGroups.get(r.model) ?? null) : null;
-        return {
-          plant_search_id:       searchRow.id,
-          model:                 r.model,
-          raw_name:              r.rawName,
-          scientific_name:       r.scientificName,
-          description:           r.plantInfo?.description ?? null,
-          care:                  r.plantInfo?.care ?? null,
-          diagnosis:             r.plantInfo?.diagnosis ?? null,
-          response_ms:           r.responseMs,
-          success:               r.success,
-          error_message:         r.errorMessage,
-          is_winner:             r.model === finalWinner.model,
-          consensus_group:       consensus?.verdict ?? null,
-          consensus_match_level: consensus?.matchLevel ?? null,
-          raw_response:          null,   // LLMs never populate raw_response
-        };
-      });
+    // STEP 5: Analytics — insert model_evaluations after responding.
+    // 4 rows per identification: 3 LLMs + 1 PlantNet (D-03). Waits for providers
+    // that were still running when we decided, so slow models stay measurable.
+    // PlantNet row carries the full raw_response JSON; LLM rows leave it null.
+    if (searchRow) {
+      EdgeRuntime.waitUntil((async () => {
+        const allLlmResults = await Promise.all(llmCalls);
+        const plantnetFinal = await plantnetCall;
+        const allConsensus = computeConsensus(allLlmResults);
 
-      // 4th row: plantnet — inserted even on failure so we retain the record (D-09).
-      const plantnetRow = plantnetResult ? {
-        plant_search_id:       searchRow.id,
-        model:                 "plantnet" as const,
-        raw_name:              plantnetResult.rawName,
-        scientific_name:       plantnetResult.scientificName,
-        description:           null,
-        care:                  null,
-        diagnosis:             null,
-        response_ms:           plantnetResult.responseMs,
-        success:               plantnetResult.success,
-        error_message:         plantnetResult.errorMessage,
-        is_winner:             false,   // D-01: PlantNet never wins the row; LLM aligned always does
-        consensus_group:       null,
-        consensus_match_level: null,
-        raw_response:          plantnetResult.rawResponse,   // full JSON (D-03)
-      } : null;
-
-      const evaluationRows = plantnetRow ? [...llmRows, plantnetRow] : llmRows;
-
-      // Don't await — let it complete in the background
-      supabaseAdmin
-        .from("model_evaluations")
-        .insert(evaluationRows)
-        .then(({ error: evalError }) => {
-          if (evalError) console.error("model_evaluations insert error:", evalError);
+        const llmRows = allLlmResults.map((r) => {
+          const consensus = r.success ? (allConsensus.get(r.model) ?? null) : null;
+          return {
+            plant_search_id:       searchRow.id,
+            model:                 r.model,
+            raw_name:              r.rawName,
+            scientific_name:       r.scientificName,
+            description:           r.plantInfo?.description ?? null,
+            care:                  r.plantInfo?.care ?? null,
+            diagnosis:             r.plantInfo?.diagnosis ?? null,
+            response_ms:           r.responseMs,
+            success:               r.success,
+            error_message:         r.errorMessage,
+            is_winner:             r.model === finalWinner.model,
+            consensus_group:       consensus?.verdict ?? null,
+            consensus_match_level: consensus?.matchLevel ?? null,
+            raw_response:          null,   // LLMs never populate raw_response
+          };
         });
-    }
 
-    // STEP 5b: PostHog event on divergence (D-12). Fire-and-forget with tight
-    // timeout — analytics failure MUST NOT affect the user response.
-    if (diverged && plantnetResult && winner) {
-      const POSTHOG_API_KEY = Deno.env.get("POSTHOG_PROJECT_API_KEY");
-      if (POSTHOG_API_KEY) {
-        const distinctId = user_id ?? anonymous_id ?? "edge-fn-anon";
-        const payload = {
-          api_key: POSTHOG_API_KEY,
-          event: "plantnet_divergence",
-          distinct_id: distinctId,
-          properties: {
-            plantnet_scientific:   plantnetResult.scientificName,
-            plantnet_score:        plantnetResult.score,
-            llm_winner_scientific: winner.scientificName,
-            llm_winner_model:      winner.model,
-            plant_search_id:       searchRow?.id ?? null,
-            $lib: "edge-function",
-          },
+        // 4th row: plantnet — inserted even on failure so we retain the record (D-09).
+        const plantnetRow = {
+          plant_search_id:       searchRow.id,
+          model:                 "plantnet" as const,
+          raw_name:              plantnetFinal.rawName,
+          scientific_name:       plantnetFinal.scientificName,
+          description:           null,
+          care:                  null,
+          diagnosis:             null,
+          response_ms:           plantnetFinal.responseMs,
+          success:               plantnetFinal.success,
+          error_message:         plantnetFinal.errorMessage,
+          is_winner:             false,   // D-01: PlantNet never wins the row; LLM aligned always does
+          consensus_group:       null,
+          consensus_match_level: null,
+          raw_response:          plantnetFinal.rawResponse,   // full JSON (D-03)
         };
-        fetch("https://eu.i.posthog.com/capture/", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload),
-          signal: AbortSignal.timeout(2_000),
-        }).catch((e) => console.error("posthog capture error:", e));
-      } else {
-        console.warn("[identify] POSTHOG_PROJECT_API_KEY not set — divergence event skipped");
-      }
+
+        const { error: evalError } = await supabaseAdmin
+          .from("model_evaluations")
+          .insert([...llmRows, plantnetRow]);
+        if (evalError) console.error("model_evaluations insert error:", evalError);
+      })().catch((e) => console.error("model_evaluations background error:", e)));
     }
 
-    // STEP 6: Return JSON — expose ONLY the 3 LLMs in `models` (D-02: PlantNet invisible)
+    // STEP 5b: PostHog event on divergence (D-12).
+    if (diverged && plantnetResult) {
+      capturePosthog("plantnet_divergence", user_id ?? anonymous_id, {
+        plantnet_scientific:   plantnetResult.scientificName,
+        plantnet_score:        plantnetResult.score,
+        llm_winner_scientific: winner.scientificName,
+        llm_winner_model:      winner.model,
+        plant_search_id:       searchRow?.id ?? null,
+      });
+    }
+
+    // STEP 6: Return JSON — expose ONLY LLMs in `models` (D-02: PlantNet invisible).
+    // Providers still running at decision time are not listed.
+    const consensusGroups = computeConsensus(llmResults);
     const modelsSummary = llmResults.map((r) => {
       const consensus = r.success ? (consensusGroups.get(r.model) ?? null) : null;
       return {

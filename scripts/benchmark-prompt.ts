@@ -147,8 +147,9 @@ async function callClaude(base64Data: string, mediaType: string): Promise<string
       "Content-Type": "application/json",
     },
     body: JSON.stringify({
-      model: "claude-sonnet-4-6",
-      max_tokens: 2048,
+      model: "claude-haiku-5-5",
+      thinking: { type: "disabled" },
+      max_tokens: 3072,
       system: SYSTEM_PROMPT,
       messages: [{
         role: "user",
@@ -161,7 +162,7 @@ async function callClaude(base64Data: string, mediaType: string): Promise<string
   });
   if (!res.ok) throw new Error(`claude ${res.status}: ${await res.text()}`);
   const data = await res.json();
-  return data.content?.[0]?.text || "";
+  return data.content?.find((b: { type: string }) => b.type === "text")?.text || "";
 }
 
 async function callGemini(base64Data: string, mediaType: string): Promise<string> {

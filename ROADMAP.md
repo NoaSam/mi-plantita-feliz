@@ -7,12 +7,12 @@ Las features con decisiones de producto tienen su spec en `specs/`. El flujo de 
 
 ## En curso
 
-### Validar PlantNet como cuarto votante
-Desplegado el 2026-08-21, invisible para el usuario. PlantNet corrige el nombre científico cuando está muy seguro y algún modelo de IA coincide con él.
+### Identificación más rápida y fiable
+La espera mediana subió a 15 s porque la app esperaba siempre al modelo más lento, y Claude agotaba el tiempo casi siempre. Datos del 2026-12-29.
 
-- **Falta:** pasar el checklist con datos reales (cobertura, divergencias, latencia) y dar el visto bueno.
-- **Checklist:** [VERIFICATION.md](.planning/phases/05-plantnet-fourth-provider/VERIFICATION.md)
-- **Desbloquea:** decidir el futuro del motor de identificación (ver Ideas).
+- **Preparado, falta desplegar:** responder cuando dos modelos coinciden en la especie, cambiar Claude Sonnet 4.6 por Haiku 5.5 y registrar por qué falla cada modelo cuando fallan todos.
+- **Falta (CPO):** revisar la facturación de Gemini; todas sus llamadas de noviembre y diciembre fallaron con error 402.
+- **Después de desplegar:** comparar tiempos y aciertos con [esta consulta](docs/llm-timeout-diagnosis.sql). No se hizo prueba previa con fotos, por decisión de la CPO.
 
 ## Pendiente
 
@@ -29,7 +29,7 @@ Sin orden de prioridad decidido.
 
 | Idea | Cuándo retomarla |
 |---|---|
-| **Motor de identificación v2:** dar más peso a PlantNet, o dejar PlantNet + 1 modelo de IA | Con los datos de la validación de PlantNet |
+| **Motor de identificación v2:** dar más peso a PlantNet, o dejar PlantNet + 1 modelo de IA | Cuando haya más casos: de 58 respuestas, PlantNet superó el 80 % de seguridad en 5 y cambió el resultado en 2. Antes, revisar fotos a mano y valorar bajar ese umbral |
 | **Cuaderno de campo:** ficha botánica para plantas silvestres (hábitat, floración, toxicidad) | Si los usuarios piden más información de sus descubrimientos. Riesgo: la IA puede inventar la toxicidad, exige revisión humana |
 | **Clasificación automática casa / silvestre** ([detalle](.planning/seeds/smart-classification-inference.md)) | Con 100 o más plantas clasificadas a mano |
 | **Historial de riegos por planta** | Sin fecha |
@@ -52,6 +52,7 @@ Sin orden de prioridad decidido.
 | Carga más rápida de Mis plantas, Regar y Mapa | 2026-08-12 |
 | App Android en Google Play (producción desde la v1.3.0) | 2026-08-15 |
 | Icono y nombre "Mi Jardín" unificados | 2026-10-22 |
+| PlantNet como cuarto votante: desplegado el 2026-08-21 y [validado con datos reales](docs/plantnet-validation.sql) | 2026-12-29 |
 
 ## Fuera de alcance
 
