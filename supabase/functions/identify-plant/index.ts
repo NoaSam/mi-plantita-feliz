@@ -543,7 +543,9 @@ Deno.serve(async (req) => {
     if (!winner) {
       // Total failure: nothing is written to the DB, so record WHY per provider.
       // The client's own plant_identification_failed event only has the message.
-      capturePosthog("identification_providers_failed", user_id ?? anonymous_id, {
+      // No user id: this is operational data and the server cannot see consent.
+      capturePosthog("identification_providers_failed", null, {
+        $process_person_profile: false,
         ...Object.fromEntries(
           llmResults.map((r) => [`${r.model}_error`, r.errorMessage ?? "UNPARSEABLE_RESPONSE"]),
         ),
