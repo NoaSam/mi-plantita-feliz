@@ -704,7 +704,9 @@ Deno.serve(async (req) => {
 
     // STEP 5b: PostHog event on divergence (D-12).
     if (diverged && plantnetResult) {
-      capturePosthog("plantnet_divergence", user_id ?? anonymous_id, {
+      // No user id: the server cannot see analytics consent; plant_search_id is enough.
+      capturePosthog("plantnet_divergence", null, {
+        $process_person_profile: false,
         plantnet_scientific:   plantnetResult.scientificName,
         plantnet_score:        plantnetResult.score,
         llm_winner_scientific: winner.scientificName,

@@ -365,7 +365,7 @@ perf_screen_loaded (screen: 'regar', ttfc_ms alto)
 
 ### Distinct ID
 
-Usa `user_id` si está presente, si no `anonymous_id`, si no el fallback `"edge-fn-anon"`. Consistente con la vinculación de identidad del resto de la app (`plant_identified` sigue el mismo criterio).
+Siempre `"edge-fn-anon"`, sin perfil de persona: el servidor no conoce el consentimiento de analítica, así que no envía el identificador del usuario (desde 2026-12-29). Para localizar la búsqueda, usar `plant_search_id`.
 
 ### Cómo consumirlo
 
