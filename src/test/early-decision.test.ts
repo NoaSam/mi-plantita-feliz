@@ -20,6 +20,11 @@ describe("hasSpeciesAgreement", () => {
     expect(hasSpeciesAgreement([ok("claude", "ficus lyrata 'bambino'"), ok("gemini", "ficus lyrata")])).toBe(true);
   });
 
+  it("rejects identical answers that only name the genus", () => {
+    expect(hasSpeciesAgreement([ok("gemini", "dahlia"), ok("gpt4o", "dahlia")])).toBe(false);
+    expect(hasSpeciesAgreement([ok("gemini", "dahlia spp."), ok("gpt4o", "dahlia")])).toBe(false);
+  });
+
   it("rejects genus-only matches, single answers and failures", () => {
     expect(hasSpeciesAgreement([ok("claude", "ficus lyrata"), ok("gemini", "ficus benjamina")])).toBe(false);
     expect(hasSpeciesAgreement([ok("claude", "ficus lyrata")])).toBe(false);

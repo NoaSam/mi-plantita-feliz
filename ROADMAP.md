@@ -10,9 +10,10 @@ Las features con decisiones de producto tienen su spec en `specs/`. El flujo de 
 ### Identificación más rápida y fiable
 La espera mediana subió a 15 s porque la app esperaba siempre al modelo más lento, y Claude agotaba el tiempo casi siempre. Datos del 2026-12-29.
 
-- **Preparado, falta desplegar:** responder cuando dos modelos coinciden en la especie, cambiar Claude Sonnet 4.6 por Haiku 5.5 y registrar por qué falla cada modelo cuando fallan todos.
-- **Falta (CPO):** revisar la facturación de Gemini; todas sus llamadas de noviembre y diciembre fallaron con error 402.
-- **Después de desplegar:** comparar tiempos y aciertos con [esta consulta](docs/llm-timeout-diagnosis.sql). No se hizo prueba previa con fotos, por decisión de la CPO.
+- **Desplegado el 2026-12-29:** responder cuando dos modelos coinciden en la especie, cambiar Claude Sonnet 4.6 por Haiku 5.5 y registrar por qué falla cada modelo cuando fallan todos.
+- **Gemini, recuperado:** fallaba por facturación (error 402) desde el 2026-10-23.
+- **Primera prueba real:** 6,8 s en total; respondieron los cuatro proveedores.
+- **Falta:** con unas 20 búsquedas nuevas, comparar tiempos y aciertos con [esta consulta](docs/llm-timeout-diagnosis.sql). No se hizo prueba previa con fotos, por decisión de la CPO.
 
 ## Pendiente
 

@@ -3,7 +3,7 @@
 // slow provider never holds the user hostage.
 // No Deno globals, no external imports — works in both Deno and Node/Vitest.
 
-import { computeConsensus, type ModelInput } from "./consensus.ts";
+import { computeConsensus, normalizeScientificName, type ModelInput } from "./consensus.ts";
 
 /** After this long, a single usable answer is enough to respond. */
 export const SOFT_DEADLINE_MS = 8_000;
@@ -13,10 +13,14 @@ export const PLANTNET_GRACE_MS = 1_000;
 
 /**
  * True when at least two LLMs agree on the species. Genus-only agreement does
- * not count: the third model may still settle which species it is.
+ * not count, including two models that both answer just "dahlia": the third
+ * model may still settle which species it is.
  */
 export function hasSpeciesAgreement(results: ModelInput[]): boolean {
-  for (const { matchLevel } of computeConsensus(results).values()) {
+  const withSpecies = results.filter(
+    (r) => r.scientificName !== null && normalizeScientificName(r.scientificName).includes(" "),
+  );
+  for (const { matchLevel } of computeConsensus(withSpecies).values()) {
     if (matchLevel === "exact" || matchLevel === "normalized") return true;
   }
   return false;
