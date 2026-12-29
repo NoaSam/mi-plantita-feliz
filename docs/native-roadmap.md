@@ -1,3 +1,5 @@
+> **Archivo histórico.** El roadmap vigente está en [ROADMAP.md](../ROADMAP.md).
+
 # Roadmap: Publicar en Google Play (Android)
 
 Estado actual: PWA funcional desplegada en Vercel. Sin wrapper nativo.

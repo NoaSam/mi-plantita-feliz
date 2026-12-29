@@ -1,3 +1,5 @@
+> **Archivo histórico.** El roadmap vigente está en [ROADMAP.md](../ROADMAP.md).
+
 # Roadmap: Mi Plantita Feliz
 
 **Milestone:** Android + Calendario de Riego

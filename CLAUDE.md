@@ -80,17 +80,8 @@ src/
 - Accesibilidad básica: contraste, labels, navegación por teclado.
 - **Migraciones Supabase que crean tablas en `public`** deben incluir `GRANT` explícitos (`authenticated` + `service_role`, opcional `anon`) además del `enable row level security` + políticas. Boilerplate y razón en `supabase/MIGRATION_CONVENTIONS.md` — obligatorio desde el 30 oct 2026 (Supabase deja de auto-grantear). Las tablas existentes (`plant_searches`, `profiles`, `model_evaluations`) están protegidas por la cláusula "existing tables keep their grants" y no necesitan migración.
 
-## Roadmap activo
-- [x] Migrar repo desde Lovable a GitHub propio
-- [x] Refactorizar estructura de componentes
-- [x] Implementar login con Supabase Auth (email/password)
-- [x] Migrar historial de localStorage a Supabase
-- [x] Añadir manifest.json + PWA (iconos, colores, service worker)
-- [x] Integrar PostHog (analítica de producto)
-- [ ] Optimizar prompts de análisis de plantas
-- [ ] Diseñar onboarding para primer uso
-- [x] Testear instalación PWA en Android e iOS
-- [ ] Optimizar tiempo de carga de /mis-plantas (history page)
+## Roadmap
+Está en `ROADMAP.md` (raíz), única fuente de verdad. No duplicar su contenido aquí. `.planning/` es el archivo histórico de GSD: se puede consultar, no se actualiza.
 
 ## Consideraciones de producto
 - **Público objetivo:** personas no técnicas, jardineros aficionados, gente con plantas en casa
@@ -116,16 +107,19 @@ npm run icons        # Regenerar todos los iconos desde la hoja de trazo
 - **frontend-design** — Se activa automáticamente en tareas de frontend. Obliga a definir dirección estética antes de generar código. Genera interfaces con identidad visual real (tipografía, animaciones, composición espacial), no el típico aspecto genérico de IA.
 - **feature-dev** — Skill que se activa automáticamente cuando se describe una feature a implementar. Sigue un flujo estructurado: análisis → plan → implementación → tests. No es un slash command, se activa por contexto.
 - **`/mockup`** — Skill manual para revisión CPO. Tres casos de uso:
-  - **Pre-execute (default):** `/mockup` entre `plan-phase` y `execute-phase`. Lee el `PLAN.md` activo y genera mockups HTML estáticos en `/tmp/` con device frames, datos placeholder en español y anotaciones de producto al lado (de dónde llega, a dónde va, qué se guarda en DB, qué eventos PostHog se añaden). Cierra con bloque de decisión: ✅ procedo / ❌ cambios.
-  - **Comparativo en discuss-phase:** `/mockup hipótesis A vs B vs C` (descripción libre) cuando hay 2-3 candidatos visuales en tensión y la conversación está atascada. Resuelve el tradeoff visual en 2 minutos. NO usar en discuss-phase si solo hay una idea sobre la mesa (sesgo de anclaje) o si la decisión es backend/datos sin componente visual claro — el flujo correcto es divergir (discuss) → converger (plan) → validar (mockup canónico).
+  - **Pre-execute (default):** `/mockup <feature>` con la spec aprobada y antes de construir. Lee `specs/<feature>.md` y genera mockups HTML estáticos en `/tmp/` con device frames, datos placeholder en español y anotaciones de producto al lado (de dónde llega, a dónde va, qué se guarda en DB, qué eventos PostHog se añaden). Cierra con bloque de decisión: ✅ procedo / ❌ cambios.
+  - **Comparativo al escribir la spec:** `/mockup hipótesis A vs B vs C` (descripción libre) cuando hay 2-3 candidatos visuales en tensión y la conversación está atascada. Resuelve el tradeoff visual en 2 minutos. NO usar si solo hay una idea sobre la mesa (sesgo de anclaje) o si la decisión es backend/datos sin componente visual claro — el flujo correcto es divergir (conversación) → converger (spec) → validar (mockup canónico).
   - **Post-execute QA:** `/mockup --live` arranca `npm run dev` y genera HTML con iframe del dev server + panel CPO con diff vs `main` (DB, edge functions, RLS, PostHog events, deps). Útil antes de mergear. Limitación: rutas con auth-guard (ej. `/mapa`) requieren login previo en una pestaña aparte de `localhost:8080`.
   - Skill global en `~/.claude/skills/mockup/SKILL.md`. NO modifica código, NO commitea, NO mergea — solo lee y genera.
 
-### Workflow con plugins
-1. Para cada feature nueva: describir la feature directamente a Claude Code
-2. `frontend-design` y `feature-dev` se activan solos cuando Claude detecte trabajo relevante
-3. Si se pide diseño de pantalla nueva, definir primero dirección estética (`frontend-design` lo pedirá)
-4. Antes de ejecutar un PLAN.md → `/mockup` para validar visual y producto. Antes de mergear a `main` → `/mockup --live` para QA
+### Flujo de trabajo (SDD)
+1. **Spec:** toda feature con decisiones de producto empieza en `specs/<feature>.md`, copiando `specs/_TEMPLATE.md`. No se programa sin el OK de la CPO.
+2. **Plan:** en modo plan, a partir de la spec aprobada. Se guarda en la sección "Plan" de la propia spec. Si hay pantallas, `/mockup <feature>` antes de construir; si la pantalla es nueva, definir primero la dirección estética (`frontend-design`).
+3. **Construcción:** en una rama, con tests para la lógica de negocio.
+4. **Verificación:** repasar los criterios de aceptación uno a uno, `/code-review` y `/mockup --live` antes de mergear a `main`.
+5. **Cierre:** marcar la spec como hecha y actualizar `ROADMAP.md`.
+
+Bugs y cambios pequeños: directos, sin spec. No usar los comandos `/gsd-*`.
 
 ## Contexto para Claude Code
 - La dueña del producto es CPO con 15+ años de experiencia. No escribe código, dirige desarrollo.
